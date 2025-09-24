@@ -11,10 +11,11 @@ import { PutObjectCommand, DeleteObjectCommand } from "@aws-sdk/client-s3";
 import { s3Client } from "../config/s3Client.js";
 import { ListObjectsV2Command, GetObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
-
-
+import redis from "../config/redisClient.js";
 
 const router = express.Router();
+
+router.use(requireAuth);
 
 const BUCKET_NAME = process.env.S3_BUCKET;
 
@@ -55,8 +56,11 @@ const upload = multer({
 router.post("/upload", requireAuth, upload.single("video"), async (req, res) => {
   try {
     const file = req.file;
-    const rawKey = `raw/${file.originalname}`;
-    const processedKey = `processed/${file.originalname}`;
+
+    // generate a safe UUID-based key, always .mp4
+    const safeId = uuid();
+    const rawKey = `raw/${safeId}.mp4`;
+    const processedKey = `processed/${safeId}.mp4`;
 
     // 1. Upload original to S3
     await s3Client.send(new PutObjectCommand({
@@ -67,11 +71,23 @@ router.post("/upload", requireAuth, upload.single("video"), async (req, res) => 
     }));
 
     // 2. Process with ffmpeg
-    const processedPath = path.join(OUT_DIR, file.originalname);
+    const processedPath = path.join(OUT_DIR, `${safeId}.mp4`);
     await new Promise((resolve, reject) => {
       const cmd = `ffmpeg -i "${file.path}" -vf scale=640:-1 -c:v libx264 -preset fast -crf 28 -c:a aac "${processedPath}" -y`;
+
+      console.log("[ffmpeg] Starting processing...");
+      console.log("[ffmpeg] Command:", cmd);
+
       exec(cmd, (error, stdout, stderr) => {
-        if (error) return reject(error);
+        if (error) {
+          console.error("[ffmpeg] Error:", error);
+          console.error("[ffmpeg] Stderr:", stderr);
+          return reject(error);
+        }
+        console.log("[ffmpeg] Stdout:", stdout);
+        console.log("[ffmpeg] Stderr:", stderr); // ffmpeg progress usually comes in stderr
+        console.log("[ffmpeg] Finished processing");
+        console.log("[ffmpeg] Stderr:", stderr.toString());
         resolve();
       });
     });
@@ -94,12 +110,12 @@ router.post("/upload", requireAuth, upload.single("video"), async (req, res) => 
        VALUES ($1, $2, $3, $4, $5, $6)
        RETURNING *`,
       [
-        uuid(),                  // id
-        processedKey,            // use processed file
-        file.originalname,       // original_name
-        "video/mp4",             // mime
-        file.size,               // size in bytes
-        req.user?.sub || null    // Cognito subject
+        safeId,                 // id matches our UUID key
+        processedKey,           // processed S3 key
+        file.originalname,      // keep human-friendly name
+        "video/mp4",            // mime
+        file.size,              // size in bytes
+        req.user?.sub || null   // Cognito subject
       ]
     );
 
@@ -115,19 +131,32 @@ router.post("/upload", requireAuth, upload.single("video"), async (req, res) => 
   }
 });
 
-// GET /videos - List all videos from RDS
+// GET /videos - List all videos from RDS (with Redis cache)
 router.get("/", async (req, res) => {
   try {
+    // 1. Check cache first
+    const cached = await redis.get("videos:list");
+    if (cached) {
+      console.log("📦 Cache hit for /videos");
+      return res.json(JSON.parse(cached));
+    }
+
+    // 2. If not cached, query DB
     const { rows } = await pool.query(
       "SELECT id, s3_key, original_name, mime, size, uploaded_at FROM videos ORDER BY uploaded_at DESC"
     );
 
+    // 3. Save to cache for 30 seconds
+    await redis.set("videos:list", JSON.stringify(rows), "EX", 30);
+
+    console.log("💾 Cache miss — fetched from DB");
     res.json(rows);
   } catch (err) {
     console.error("[videos] list error:", err);
     res.status(500).json({ error: "Failed to list videos" });
   }
 });
+
 
 // GET /api/videos/:key - Generate a pre-signed URL for download
 router.get(/^\/raw\/(.+)$/, async (req, res) => {
@@ -177,21 +206,6 @@ router.get("/:id/stream", async (req, res) => {
   }
 });
 
-// Save a record
-router.post("/save", async (req, res) => {
-  try {
-    const { filename, user_id } = req.body;
-    const result = await pool.query(
-      "INSERT INTO videos (filename, user_id) VALUES ($1, $2) RETURNING *",
-      [filename, user_id]
-    );
-    res.json(result.rows[0]);
-  } catch (err) {
-    console.error(err);
-    res.status(500).json({ error: "Database insert failed" });
-  }
-});
-
 // DELETE /api/videos/:id  (protected)
 router.delete("/:id", requireAuth, async (req, res) => {
   try {
@@ -222,6 +236,35 @@ router.delete("/:id", requireAuth, async (req, res) => {
   } catch (err) {
     console.error("[videos] delete error:", err);
     res.status(500).json({ error: "Delete failed" });
+  }
+});
+
+// PUT /api/videos/:id
+router.put("/:id", requireAuth, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { original_name } = req.body;  // you can extend this later
+
+    if (!original_name) {
+      return res.status(400).json({ error: "original_name is required" });
+    }
+
+    const { rows } = await pool.query(
+      `UPDATE videos 
+       SET original_name = $1
+       WHERE id = $2
+       RETURNING id, s3_key, original_name, mime, size, uploaded_at`,
+      [original_name, id]
+    );
+
+    if (rows.length === 0) {
+      return res.status(404).json({ error: "Video not found" });
+    }
+
+    res.json({ message: "Video updated successfully", video: rows[0] });
+  } catch (err) {
+    console.error("[videos] update error:", err);
+    res.status(500).json({ error: "Update failed" });
   }
 });
 

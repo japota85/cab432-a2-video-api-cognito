@@ -11,10 +11,10 @@ WORKDIR /app
 COPY package*.json ./
 
 # Install dependencies (production only)
-RUN npm ci --omit=dev
+RUN npm install --omit=dev
 
 # Copy source code
-COPY src ./src
+COPY . .
 
 # Pre-create uploads directories (your code expects these)
 RUN mkdir -p /app/uploads/raw /app/uploads/processed
