@@ -18,7 +18,7 @@ app.use("/api/cpu", cpuRoutes);
 
 // Root test route
 app.get("/", (_req, res) => {
-  res.send("🚀 CAB432 A1 Video API is running!");
+  res.send("🚀 CAB432 A2 Video API is running!");
 });
 
 const PORT = process.env.PORT || 3000;
@@ -30,7 +30,7 @@ const startServer = async () => {
       console.log(`✅ Server running on http://localhost:${PORT}`);
     });
   } catch (err) {
-    console.error("❌ Failed to initialize DB:", err);
+    console.error("Failed to initialize DB:", err);
     process.exit(1);
   }
 };

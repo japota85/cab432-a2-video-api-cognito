@@ -7,16 +7,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg \
 # Set working directory
 WORKDIR /app
 
-# Copy package files first (better caching)
+# Copy package files first
 COPY package*.json ./
 
-# Install dependencies (production only)
+# Install dependencies
 RUN npm install --omit=dev
 
 # Copy source code
 COPY . .
 
-# Pre-create uploads directories (your code expects these)
+# Pre-create uploads directories
 RUN mkdir -p /app/uploads/raw /app/uploads/processed
 
 # Set environment

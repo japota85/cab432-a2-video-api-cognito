@@ -14,7 +14,7 @@ router.post("/burn", (req, res) => {
 
   const scriptPath = path.join(__dirname, "..", "scripts", "cpuBurner.js");
   const child = fork(scriptPath, [String(seconds)], {
-    stdio: "inherit" // so you can see logs in the container/terminal
+    stdio: "inherit" //see logs in the container/terminal
   });
 
   // Respond immediately; CPU load continues in background

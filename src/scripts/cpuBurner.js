@@ -5,12 +5,10 @@ const until = Date.now() + seconds * 1000;
 
 let iterations = 0;
 
-// PBKDF2 is CPU-heavy and deterministic; great for a demo.
+// PBKDF2 is CPU-heavy and deterministic;
 while (Date.now() < until) {
   crypto.pbkdf2Sync("demo-password", "demo-salt", 250000, 64, "sha512");
   iterations++;
-  // Optional tiny yield: comment out if you want even higher CPU
-  // if (iterations % 50 === 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 0);
 }
 
 console.log(

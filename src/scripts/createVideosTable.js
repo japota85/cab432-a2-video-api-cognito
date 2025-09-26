@@ -34,6 +34,6 @@ async function main() {
 }
 
 main().catch(err => {
-  console.error('❌ Failed to create table:', err);
+  console.error('Failed to create table:', err);
   process.exit(1);
 });

@@ -1,0 +1,5 @@
+Resources:
+  CAB432Bucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: cab432-a2-demo-bucket

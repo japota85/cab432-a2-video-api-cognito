@@ -1,45 +1,36 @@
-import jwt from "jsonwebtoken";
-import jwkToPem from "jwk-to-pem";
+// src/middleware/requireAuth.js
+import { CognitoJwtVerifier } from "aws-jwt-verify";
 
+// Create a verifier for Cognito pool
+const verifier = CognitoJwtVerifier.create({
+  userPoolId: process.env.COGNITO_USER_POOL_ID,
+  clientId: process.env.COGNITO_CLIENT_ID,
+  tokenUse: "id",
+});
 
-const region = process.env.AWS_REGION;
-const userPoolId = process.env.COGNITO_USER_POOL_ID;
-const clientId = process.env.COGNITO_CLIENT_ID;
-
-let pems = null;
-
-async function getPems() {
-  if (pems) return pems;
-  const url = `https://cognito-idp.${region}.amazonaws.com/${userPoolId}/.well-known/jwks.json`;
-  const res = await fetch(url);
-  const { keys } = await res.json();
-  pems = {};
-  for (const key of keys) {
-    pems[key.kid] = jwkToPem(key);
-  }
-  return pems;
+// Helper: extract Bearer token
+function bearer(header) {
+  if (!header) return null;
+  const [scheme, token] = header.split(" ");
+  return scheme?.toLowerCase() === "bearer" ? token : null;
 }
 
-export async function requireAuth(req, res, next) {
+// Middleware
+export default async function requireAuth(req, res, next) {
   try {
-    const token = req.headers.authorization?.split(" ")[1];
-    if (!token) return res.status(401).json({ error: "Missing token" });
+    const token = bearer(req.headers.authorization);
+    if (!token) {
+      return res.status(401).json({ error: "Missing bearer token" });
+    }
 
-    const decodedHeader = jwt.decode(token, { complete: true });
-    if (!decodedHeader) return res.status(401).json({ error: "Invalid token" });
-
-    const kid = decodedHeader.header.kid;
-    const pems = await getPems();
-    const pem = pems[kid];
-    if (!pem) return res.status(401).json({ error: "Invalid token (unknown kid)" });
-
-    jwt.verify(token, pem, { audience: clientId }, (err, payload) => {
-      if (err) return res.status(401).json({ error: "Unauthorized" });
-      req.user = payload; // contains sub, email, groups, etc.
-      next();
-    });
+    // throws if invalid/expired
+    const payload = await verifier.verify(token);
+   
+     // attach user info
+    req.user = payload;
+    next();
   } catch (err) {
-    console.error("[auth] verify error:", err);
-    return res.status(500).json({ error: "Auth check failed" });
+    console.error("[auth] token verification failed:", err);
+    return res.status(401).json({ error: "Invalid or expired token" });
   }
 }

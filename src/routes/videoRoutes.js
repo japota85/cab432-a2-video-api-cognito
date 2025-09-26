@@ -85,7 +85,7 @@ router.post("/upload", requireAuth, upload.single("video"), async (req, res) => 
           return reject(error);
         }
         console.log("[ffmpeg] Stdout:", stdout);
-        console.log("[ffmpeg] Stderr:", stderr); // ffmpeg progress usually comes in stderr
+        console.log("[ffmpeg] Stderr:", stderr);
         console.log("[ffmpeg] Finished processing");
         console.log("[ffmpeg] Stderr:", stderr.toString());
         resolve();
@@ -110,7 +110,7 @@ router.post("/upload", requireAuth, upload.single("video"), async (req, res) => 
        VALUES ($1, $2, $3, $4, $5, $6)
        RETURNING *`,
       [
-        safeId,                 // id matches our UUID key
+        safeId,                 // id matches UUID key
         processedKey,           // processed S3 key
         file.originalname,      // keep human-friendly name
         "video/mp4",            // mime
@@ -134,29 +134,28 @@ router.post("/upload", requireAuth, upload.single("video"), async (req, res) => 
 // GET /videos - List all videos from RDS (with Redis cache)
 router.get("/", async (req, res) => {
   try {
-    // 1. Check cache first
-    const cached = await redis.get("videos:list");
+    const { sub } = req.user;
+
+    const cacheKey = `videos:list:${sub}`;
+    const cached = await redis.get(cacheKey);
     if (cached) {
       console.log("📦 Cache hit for /videos");
       return res.json(JSON.parse(cached));
     }
 
-    // 2. If not cached, query DB
     const { rows } = await pool.query(
-      "SELECT id, s3_key, original_name, mime, size, uploaded_at FROM videos ORDER BY uploaded_at DESC"
+      "SELECT id, s3_key, original_name, mime, size, uploaded_at FROM videos WHERE owner_sub = $1 ORDER BY uploaded_at DESC",
+      [sub]
     );
 
-    // 3. Save to cache for 30 seconds
-    await redis.set("videos:list", JSON.stringify(rows), "EX", 30);
+    await redis.set(cacheKey, JSON.stringify(rows), "EX", 30);
 
-    console.log("💾 Cache miss — fetched from DB");
     res.json(rows);
   } catch (err) {
     console.error("[videos] list error:", err);
     res.status(500).json({ error: "Failed to list videos" });
   }
 });
-
 
 // GET /api/videos/:key - Generate a pre-signed URL for download
 router.get(/^\/raw\/(.+)$/, async (req, res) => {
@@ -196,7 +195,7 @@ router.get("/:id/stream", async (req, res) => {
       Key: s3Key,
     });
 
-    const url = await getSignedUrl(s3Client, command, { expiresIn: 3600 }); // 1 hour
+    const url = await getSignedUrl(s3Client, command, { expiresIn: 3600 });
 
     // 3. Send back the presigned URL
     res.json({ url });
@@ -243,7 +242,7 @@ router.delete("/:id", requireAuth, async (req, res) => {
 router.put("/:id", requireAuth, async (req, res) => {
   try {
     const { id } = req.params;
-    const { original_name } = req.body;  // you can extend this later
+    const { original_name } = req.body;
 
     if (!original_name) {
       return res.status(400).json({ error: "original_name is required" });
